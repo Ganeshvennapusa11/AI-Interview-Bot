@@ -45,10 +45,18 @@ export default function UploadResume() {
   const [error, setError] = useState("");
   const [questionStyle, setQuestionStyle] = useState("project_deep");
 
-  const handleFileChange = (e) => {
-    setFile(e.target.files[0] || null);
+  const selectFile = (nextFile) => {
+    if (loading) return;
+    if (nextFile && (!/\.(pdf|docx|txt)$/i.test(nextFile.name) || nextFile.size > 5 * 1024 * 1024)) {
+      setFile(null);
+      setError("Choose a PDF, DOCX or TXT file up to 5 MB.");
+      return;
+    }
+    setFile(nextFile || null);
     setError("");
   };
+
+  const handleFileChange = (e) => selectFile(e.target.files[0]);
 
   const handleUpload = async (e) => {
     e.preventDefault();
@@ -298,6 +306,11 @@ export default function UploadResume() {
 
               <label
                 htmlFor="resume"
+                onDragOver={(event) => event.preventDefault()}
+                onDrop={(event) => {
+                  event.preventDefault();
+                  selectFile(event.dataTransfer.files[0]);
+                }}
                 className={`group flex min-h-[22rem] cursor-pointer flex-col items-center justify-center rounded-[1.5rem] border-2 border-dashed p-8 text-center transition ${
                   file
                     ? "border-emerald-300 bg-emerald-50"

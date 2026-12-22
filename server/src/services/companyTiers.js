@@ -26,7 +26,7 @@ export const COMPANY_TIERS = [
     level: 2,
     label: "Product & mid-tier",
     blurb: "Applied medium DSA plus practical design tradeoffs.",
-    difficultyRange: ["medium", "medium"],
+    difficultyRange: ["easy", "hard"],
     codingDifficulty: "medium",
     systemDesign: false,
     companies: [
@@ -44,7 +44,7 @@ export const COMPANY_TIERS = [
     level: 3,
     label: "Top product & big tech",
     blurb: "Hard to very hard DSA, system design and ambiguous scenarios.",
-    difficultyRange: ["hard", "hard"],
+    difficultyRange: ["medium", "hard"],
     codingDifficulty: "hard",
     systemDesign: true,
     companies: [
@@ -122,10 +122,10 @@ const TIER_QUESTION_RULES = {
   1: `- This is a level 1 bar. Keep questions easy to medium and single-concept.
 - Prefer fundamentals, definitions with a small example, and a clear explanation of the candidate's own project.
 - Do not ask system design, and do not ask multi-step optimisation puzzles.`,
-  2: `- This is a level 2 bar. Keep every question at medium difficulty: applied, practical, and solvable in a few minutes of clear thinking.
+  2: `- This is a level 2 bar. Follow the requested difficulty. Start with a brief fundamentals question, then progress to applied problems.
 - Combine at most two concepts per question and ask for time and space complexity where code is involved.
 - Small, feature-level design questions are fine. Do not ask to design a whole product.`,
-  3: `- This is a level 3 bar. Do not open with definitions. Every question must be hard enough that a prepared candidate still has to think.
+  3: `- This is a level 3 bar. Start with an applied fundamentals question and gradually increase complexity, respecting the requested difficulty and candidate experience.
 - Include at least one system design question: scale, storage choice, consistency, caching, failure modes, and a back-of-the-envelope estimate.
 - Include at least one deliberately ambiguous situational scenario with incomplete requirements, where the candidate must ask clarifying questions, state assumptions and defend tradeoffs.
 - Every DSA question must name a constraint that rules out the brute force (input size, memory limit, streaming input, or concurrency).

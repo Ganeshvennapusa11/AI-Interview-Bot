@@ -240,6 +240,7 @@ export const generateAIQuestions = async ({
   resumeText = "",
   parsedResume = {},
   questionCount = 5,
+  interviewMode = "standard",
   difficulty = "medium",
   questionStyle = "standard",
   adaptiveContext = {},
@@ -273,6 +274,7 @@ export const generateAIQuestions = async ({
 You are an expert interviewer.
 
 Generate exactly ${questionCount} interview questions in valid JSON only.
+${interviewMode === "rapid" ? "Rapid-fire round: ask a single concise concept per question, answerable in about 45 seconds. Avoid multi-part coding or architecture tasks." : ""}
 
 Role: ${role}
 Round: ${roundType}
@@ -303,8 +305,9 @@ Adaptive Context:
 - Previous Strengths: ${previousStrengths || "None"}
 - Weak Areas To Probe Next: ${previousWeakAreas || "None"}
 
-Tier rules (these override the generic ordering rules below when they conflict):
+Tier rules (apply within the requested difficulty and round type):
 ${getTierQuestionRules(companyType)}
+${interviewMode === "rapid" ? "For this rapid-fire round, every question must be short and independently answerable in 45 seconds. This overrides multi-part scenario and system-design requirements." : ""}
 
 Rules:
 - Tailor the questions to the target role and the candidate context.
@@ -356,7 +359,9 @@ Rules:
     questions: [],
   });
 
-  return normalizeQuestions(result.questions);
+  const questions = normalizeQuestions(Array.isArray(result.questions) ? result.questions : []).slice(0, questionCount);
+  if (!questions.length) throw new Error("The AI did not return valid interview questions. Please retry.");
+  return questions;
 };
 
 /**
@@ -428,6 +433,7 @@ Return valid JSON only:
     "overall": 0,
     "clarity": 0,
     "depth": 0,
+    "conciseness": 0,
     "${isBehavioral ? "relevance" : "correctness"}": 0
   },
   "strengths": ["string"],
@@ -461,19 +467,12 @@ export const evaluateAIAnswer = async ({
     max_tokens: 1500,
   });
 
-  return safeParseJSON(completion.choices[0]?.message?.content, {
-    feedback: "Could not evaluate the answer. Please try again.",
-    score: {
-      overall: 0,
-      clarity: 0,
-      depth: 0,
-      correctness: 0,
-    },
-    strengths: [],
-    improvements: ["Please try submitting your answer again."],
-    idealAnswerPoints: [],
-    followUpQuestion: "",
-  });
+  const evaluation = safeParseJSON(completion.choices[0]?.message?.content, null);
+  const overall = evaluation?.score?.overall;
+  if (overall == null || overall === "" || !Number.isFinite(Number(overall)) || Number(overall) < 0 || Number(overall) > 10) {
+    throw new Error("The AI returned an invalid evaluation score.");
+  }
+  return evaluation;
 };
 
 export const extractResumeInsights = async (resumeText, role) => {

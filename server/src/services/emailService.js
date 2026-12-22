@@ -1,9 +1,11 @@
 import nodemailer from "nodemailer";
 
-const EMAIL_TIMEOUT_MS = 4000;
+const EMAIL_TIMEOUT_MS = 8000;
 
-const isEmailConfigured = () =>
-  Boolean(
+const useEmailApi = () => Boolean(process.env.RESEND_API_KEY && process.env.EMAIL_FROM);
+
+export const isEmailConfigured = () =>
+  useEmailApi() || Boolean(
     process.env.SMTP_HOST &&
       process.env.SMTP_USER &&
       process.env.SMTP_PASS
@@ -14,19 +16,33 @@ const getTransporter = () =>
     host: process.env.SMTP_HOST,
     port: Number(process.env.SMTP_PORT || 587),
     secure: String(process.env.SMTP_SECURE || "false") === "true",
+    connectionTimeout: EMAIL_TIMEOUT_MS,
+    greetingTimeout: EMAIL_TIMEOUT_MS,
+    socketTimeout: EMAIL_TIMEOUT_MS,
     auth: {
       user: process.env.SMTP_USER,
       pass: process.env.SMTP_PASS,
     },
   });
 
-const withTimeout = (promise) =>
-  Promise.race([
-    promise,
-    new Promise((_, reject) => {
-      setTimeout(() => reject(new Error("Email send timed out")), EMAIL_TIMEOUT_MS);
-    }),
-  ]);
+const deliver = async (mail) => {
+  if (useEmailApi()) {
+    const response = await fetch("https://api.resend.com/emails", {
+      method: "POST",
+      headers: { Authorization: `Bearer ${process.env.RESEND_API_KEY}`, "Content-Type": "application/json" },
+      body: JSON.stringify({ ...mail, from: process.env.EMAIL_FROM, to: [mail.to] }),
+      signal: AbortSignal.timeout(EMAIL_TIMEOUT_MS),
+    });
+    if (!response.ok) throw new Error(`Email API rejected delivery (HTTP ${response.status})`);
+    return;
+  }
+  const transporter = getTransporter();
+  try {
+    await transporter.sendMail(mail);
+  } finally {
+    transporter.close();
+  }
+};
 
 export const sendAccountCreatedEmail = async ({ to, name }) => {
   if (!isEmailConfigured()) {
@@ -72,7 +88,7 @@ export const sendAccountCreatedEmail = async ({ to, name }) => {
     `,
   };
 
-  await withTimeout(getTransporter().sendMail(mail));
+  await deliver(mail);
   return { skipped: false };
 };
 
@@ -115,6 +131,6 @@ export const sendPasswordResetEmail = async ({ to, name, resetUrl }) => {
     `,
   };
 
-  await withTimeout(getTransporter().sendMail(mail));
+  await deliver(mail);
   return { skipped: false };
 };

@@ -47,6 +47,7 @@ export const generateInterview = async (req, res) => {
       resumeText = "",
       parsedResume = {},
       questionCount = 5,
+      interviewMode = "standard",
       difficulty = "medium",
       questionStyle = "standard",
       persona = DEFAULT_PERSONA_ID,
@@ -75,7 +76,7 @@ export const generateInterview = async (req, res) => {
       return res.status(400).json({ error: "Unknown interviewer persona" });
     }
 
-    const normalizedQuestionCount = Math.min(Math.max(Number(questionCount) || 5, 1), 10);
+    const normalizedQuestionCount = Math.min(Math.max(Math.floor(Number(questionCount)) || 5, 1), 10);
 
     // The company tier sets the bar, so the requested difficulty is clamped into
     // that tier's band rather than used as given.
@@ -90,6 +91,7 @@ export const generateInterview = async (req, res) => {
       resumeText,
       parsedResume,
       questionCount: normalizedQuestionCount,
+      interviewMode,
       difficulty: appliedDifficulty,
       questionStyle: String(questionStyle).toLowerCase(),
       persona,

@@ -26,7 +26,7 @@ test("health, readiness, and authentication HTTP contracts", { timeout: 15000 },
     users.set(data.email, user);
     return user;
   });
-  for (const key of ["SMTP_HOST", "SMTP_USER", "SMTP_PASS"]) {
+  for (const key of ["SMTP_HOST", "SMTP_USER", "SMTP_PASS", "RESEND_API_KEY", "EMAIL_FROM"]) {
     const previous = process.env[key];
     delete process.env[key];
     t.after(() => { if (previous !== undefined) process.env[key] = previous; });
@@ -65,4 +65,5 @@ test("health, readiness, and authentication HTTP contracts", { timeout: 15000 },
   assert.equal(login.status, 200);
   assert.equal((await login.json()).user.email, credentials.email);
   assert.equal((await post("/api/user/login", { ...credentials, password: "wrong" })).status, 401);
+  assert.equal((await post("/api/user/forgot-password", { email: credentials.email })).status, 503);
 });

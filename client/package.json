@@ -8,7 +8,8 @@
     "build": "vite build",
     "lint": "eslint .",
     "preview": "vite preview",
-    "test:sandbox": "node scripts/test-runner.mjs"
+    "test:sandbox": "node scripts/test-runner.mjs",
+    "test:interview": "node --test scripts/test-interview-scoring.mjs"
   },
   "dependencies": {
     "@tsparticles/engine": "^3.9.1",

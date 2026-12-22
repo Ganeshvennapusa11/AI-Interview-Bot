@@ -3,6 +3,7 @@ import { useLocation, useNavigate, useParams } from "react-router-dom";
 import CodingRound from "../components/CodingRound.jsx";
 import { PERSONAS, DEFAULT_PERSONA } from "../data/personas.js";
 import { COMPANY_TIERS, getTierForCompany } from "../data/companyTiers.js";
+import { clampScore, scoreAnswer } from "../data/interviewScoring.js";
 import { AnimatePresence, motion } from "framer-motion";
 import {
   Activity,
@@ -84,8 +85,6 @@ const formatTime = (seconds) => {
   return `${minutes}:${remainingSeconds}`;
 };
 
-const clampScore = (value) => Math.max(0, Math.min(100, Math.round(value)));
-
 const scoreTone = (score) => {
   if (score >= 75) return "text-emerald-700 bg-emerald-50";
   if (score >= 50) return "text-amber-700 bg-amber-50";
@@ -125,9 +124,9 @@ export default function InterviewSession() {
   const cameraStreamRef = useRef(null);
   const recorderRef = useRef(null);
   const recordingStreamRef = useRef(null);
-  const recordingChunksRef = useRef([]);
   const recordedUrlRef = useRef("");
-  const modeRef = useRef("text");
+  const mediaRequestRef = useRef(0);
+  const recordingRequestRef = useRef(0);
   const challengeRequestRef = useRef(0);
 
   const role =
@@ -162,6 +161,7 @@ export default function InterviewSession() {
   const [recordingKind, setRecordingKind] = useState("audio");
   const [mediaError, setMediaError] = useState("");
   const [elapsedSeconds, setElapsedSeconds] = useState(0);
+  const [questionSeconds, setQuestionSeconds] = useState(0);
   const [mode, setMode] = useState("text");
   const [companyType, setCompanyType] = useState(state?.companyType || "General");
   const [adaptiveEnabled, setAdaptiveEnabled] = useState(true);
@@ -181,6 +181,7 @@ export default function InterviewSession() {
     return "medium";
   });
   const [longPauseCount, setLongPauseCount] = useState(0);
+  const [hasSpeech, setHasSpeech] = useState(false);
   const [loadError, setLoadError] = useState("");
   const [persona, setPersona] = useState(() => {
     if (PERSONAS.some((item) => item.id === state?.persona)) return state.persona;
@@ -225,38 +226,9 @@ export default function InterviewSession() {
     [role]
   );
 
-  const rubric = useMemo(() => {
-    const backendScore = feedback?.evaluation?.score || {};
-    const correctnessValue = backendScore.correctness ?? backendScore.relevance;
-    const clarity = clampScore(
-      backendScore.clarity !== undefined
-        ? Number(backendScore.clarity) * 10
-        : 45 + Math.min(answerWords, 100) * 0.25 - fillerCount * 4 - longPauseCount * 3
-    );
-    const depth = clampScore(
-      backendScore.depth !== undefined
-        ? Number(backendScore.depth) * 10
-        : Math.min(90, answerWords * 0.9)
-    );
-    const correctness = clampScore(
-      correctnessValue !== undefined
-        ? Number(correctnessValue) * 10
-        : feedback
-          ? Number(feedback.evaluation?.score?.overall || 5) * 10
-          : 50
-    );
-    const confidence = clampScore(82 - fillerCount * 6 - longPauseCount * 8);
-    const conciseness = clampScore(
-      answerWords === 0 ? 0 : answerWords < 45 ? 48 : answerWords <= 160 ? 88 : 70
-    );
-
-    return { clarity, depth, correctness, confidence, conciseness };
-  }, [answerWords, feedback, fillerCount, longPauseCount]);
-
-  const averageScore = useMemo(() => {
-    const values = Object.values(rubric);
-    return clampScore(values.reduce((sum, score) => sum + score, 0) / values.length);
-  }, [rubric]);
+  const { rubric, averageScore } = useMemo(() => scoreAnswer({
+    evaluation: feedback?.evaluation, answerWords, fillerCount, longPauseCount, hasSpeech,
+  }), [feedback, answerWords, fillerCount, longPauseCount, hasSpeech]);
 
   const behavioralRound =
     activeRoundType.includes("hr") ||
@@ -297,7 +269,7 @@ export default function InterviewSession() {
   const answerSignals = [
     {
       label: "Structure",
-      value: rubric.clarity >= 70 ? "Clear" : "Needs setup",
+      value: rubric.clarity == null ? "Not graded" : rubric.clarity >= 70 ? "Clear" : "Needs setup",
       ready: rubric.clarity >= 70,
     },
     {
@@ -312,7 +284,9 @@ export default function InterviewSession() {
     },
   ];
 
+  const rapidRound = mode === "rapid";
   useEffect(() => {
+    let cancelled = false;
     async function loadQuestions() {
       setIsLoading(true);
       setLoadError("");
@@ -324,32 +298,43 @@ export default function InterviewSession() {
           questionStyle: state?.questionStyle || "standard",
           companyType,
           persona,
-          questionCount: modeRef.current === "rapid" ? 8 : 5,
+          questionCount: rapidRound ? 8 : 5,
+          interviewMode: rapidRound ? "rapid" : "standard",
           difficulty: startDifficulty,
           resumeText: state?.resumeText || "",
           parsedResume: state?.parsedResume || {},
         });
 
+        if (cancelled) return;
         setQuestions(data.questions || []);
         setRoundMeta(data.meta || null);
         setCurrentIndex(0);
         setSessionAnswers([]);
+        setAnswer("");
+        setFeedback(null);
+        setShowFeedback(false);
+        setLongPauseCount(0);
+        setHasSpeech(false);
+        setQuestionSeconds(0);
       } catch (error) {
+        if (cancelled) return;
         console.error("Failed to load questions:", error);
         setQuestions([]);
         setLoadError(
           error.message || "Could not generate questions for this round."
         );
       } finally {
-        setIsLoading(false);
+        if (!cancelled) setIsLoading(false);
       }
     }
 
     loadQuestions();
+    return () => { cancelled = true; };
   }, [
     activeRoundType,
     companyType,
     persona,
+    rapidRound,
     reloadToken,
     role,
     state?.parsedResume,
@@ -367,10 +352,17 @@ export default function InterviewSession() {
   }, []);
 
   useEffect(() => {
-    modeRef.current = mode;
-  }, [mode]);
+    if (!rapidRound || isLoading || showFeedback || isSubmitting) return;
+    const timer = window.setInterval(() => setQuestionSeconds((seconds) => seconds + 1), 1000);
+    return () => window.clearInterval(timer);
+  }, [rapidRound, currentIndex, isLoading, showFeedback, isSubmitting]);
 
   useEffect(() => {
+    stopListening();
+    stopSpeech();
+    if (isRecording) stopRecording();
+    recordingRequestRef.current += 1;
+    mediaRequestRef.current += 1;
     if (mode === "video" && !cameraEnabled) {
       toggleCamera();
     }
@@ -411,6 +403,8 @@ export default function InterviewSession() {
 
   useEffect(() => {
     return () => {
+      mediaRequestRef.current += 1;
+      recordingRequestRef.current += 1;
       recognitionRef.current?.stop();
       window.speechSynthesis?.cancel();
       cameraStreamRef.current?.getTracks().forEach((track) => track.stop());
@@ -555,11 +549,12 @@ export default function InterviewSession() {
 
     recognition.onresult = (event) => {
       let transcript = "";
-      for (let index = event.resultIndex; index < event.results.length; index += 1) {
-        transcript += event.results[index][0].transcript;
+      for (let index = 0; index < event.results.length; index += 1) {
+        transcript += `${event.results[index][0].transcript} `;
       }
 
       if (transcript.trim()) {
+        setHasSpeech(true);
         const now = Date.now();
         if (now - lastSpeechAtRef.current > 4500) {
           setLongPauseCount((count) => count + 1);
@@ -581,8 +576,12 @@ export default function InterviewSession() {
     };
 
     recognitionRef.current = recognition;
-    recognition.start();
-    setIsListening(true);
+    try {
+      recognition.start();
+      setIsListening(true);
+    } catch (error) {
+      setMediaError(error.message || "Unable to start speech recognition.");
+    }
   };
 
   const speakQuestion = () => {
@@ -634,6 +633,7 @@ export default function InterviewSession() {
   };
 
   const toggleCamera = async () => {
+    const request = ++mediaRequestRef.current;
     setMediaError("");
 
     if (cameraEnabled) {
@@ -651,6 +651,10 @@ export default function InterviewSession() {
         video: true,
         audio: false,
       });
+      if (request !== mediaRequestRef.current) {
+        stream.getTracks().forEach((track) => track.stop());
+        return;
+      }
       cameraStreamRef.current = stream;
       setCameraEnabled(true);
     } catch (error) {
@@ -659,6 +663,7 @@ export default function InterviewSession() {
   };
 
   const startRecording = async () => {
+    const request = ++recordingRequestRef.current;
     setMediaError("");
     if (!navigator.mediaDevices?.getUserMedia || !window.MediaRecorder) {
       setMediaError("Recording is not supported in this browser.");
@@ -676,24 +681,29 @@ export default function InterviewSession() {
         audio: true,
         video: wantsVideo,
       });
+      if (request !== recordingRequestRef.current) {
+        stream.getTracks().forEach((track) => track.stop());
+        return;
+      }
       recordingStreamRef.current = stream;
-      recordingChunksRef.current = [];
+      const chunks = [];
       setRecordingKind(wantsVideo ? "video" : "audio");
 
       const recorder = new MediaRecorder(stream);
       recorder.ondataavailable = (event) => {
-        if (event.data.size > 0) recordingChunksRef.current.push(event.data);
+        if (event.data.size > 0) chunks.push(event.data);
       };
       recorder.onstop = () => {
-        const type = wantsVideo ? "video/webm" : "audio/webm";
-        const blob = new Blob(recordingChunksRef.current, { type });
-        setRecordedUrl(URL.createObjectURL(blob));
+        const type = recorder.mimeType || (wantsVideo ? "video/webm" : "audio/webm");
+        const blob = new Blob(chunks, { type });
+        if (request === recordingRequestRef.current && blob.size) setRecordedUrl(URL.createObjectURL(blob));
         stream.getTracks().forEach((track) => track.stop());
       };
       recorderRef.current = recorder;
       recorder.start();
       setIsRecording(true);
     } catch (error) {
+      recordingStreamRef.current?.getTracks().forEach((track) => track.stop());
       setMediaError(error.message || "Recording permission was blocked.");
     }
   };
@@ -707,13 +717,13 @@ export default function InterviewSession() {
   };
 
   const stopRecording = () => {
-    recorderRef.current?.stop();
+    if (recorderRef.current?.state === "recording") recorderRef.current.stop();
     setIsRecording(false);
   };
 
-  const buildWeakAreas = () => {
-    const weakAreas = Object.entries(rubric)
-      .filter(([, score]) => score < 70)
+  const buildWeakAreas = (scoredRubric) => {
+    const weakAreas = Object.entries(scoredRubric)
+      .filter(([, score]) => score != null && score < 70)
       .map(([key]) => key);
 
     if (behavioralRound) {
@@ -744,6 +754,7 @@ export default function InterviewSession() {
         companyType,
         persona,
         questionCount: 1,
+        interviewMode: rapidRound ? "rapid" : "standard",
         difficulty: entry.averageScore >= 75 ? "hard" : entry.averageScore < 50 ? "easy" : "medium",
         resumeText: state?.resumeText || "",
         parsedResume: state?.parsedResume || {},
@@ -771,7 +782,7 @@ export default function InterviewSession() {
   };
 
   const submitAnswer = async () => {
-    if (!answer.trim() || !currentQuestion) return;
+    if (!answer.trim() || !currentQuestion || isSubmitting || isRecording || showFeedback) return;
 
     stopListening();
     setIsSubmitting(true);
@@ -797,14 +808,15 @@ export default function InterviewSession() {
       setShowFeedback(true);
 
       const strengths = data.evaluation?.strengths || [];
-      const weakAreas = buildWeakAreas();
+      const scored = scoreAnswer({ evaluation: data.evaluation, answerWords, fillerCount, longPauseCount, hasSpeech });
+      const weakAreas = buildWeakAreas(scored.rubric);
       const entry = {
         question: currentQuestion.question,
         answer,
         feedback: nextFeedback.feedback,
         evaluation: data.evaluation || {},
-        rubric,
-        averageScore,
+        rubric: scored.rubric,
+        averageScore: scored.averageScore ?? 0,
         weakAreas,
         strengths,
         fillerCount,
@@ -834,6 +846,7 @@ export default function InterviewSession() {
   };
 
   const nextQuestion = () => {
+    recordingRequestRef.current += 1;
     stopListening();
     stopSpeech();
     if (isRecording) stopRecording();
@@ -843,6 +856,8 @@ export default function InterviewSession() {
       setFeedback(null);
       setShowFeedback(false);
       setLongPauseCount(0);
+      setHasSpeech(false);
+      setQuestionSeconds(0);
       clearRecordedUrl();
       setCurrentIndex((prev) => prev + 1);
       return;
@@ -852,12 +867,14 @@ export default function InterviewSession() {
   };
 
   const resetAnswer = () => {
+    recordingRequestRef.current += 1;
     stopListening();
     if (isRecording) stopRecording();
     setAnswer("");
     setFeedback(null);
     setShowFeedback(false);
     setLongPauseCount(0);
+    setHasSpeech(false);
     clearRecordedUrl();
   };
 
@@ -878,18 +895,21 @@ export default function InterviewSession() {
     };
 
     const addText = (text, size = 11, style = "normal") => {
-      ensureSpace(10);
       doc.setFont("helvetica", style);
       doc.setFontSize(size);
       const lines = doc.splitTextToSize(String(text || ""), maxWidth);
-      doc.text(lines, margin, y);
-      y += lines.length * 6 + 2;
+      for (const line of lines) {
+        ensureSpace(6);
+        doc.text(line, margin, y);
+        y += 6;
+      }
+      y += 2;
     };
 
     const avg =
       entries.length > 0
         ? clampScore(entries.reduce((sum, item) => sum + item.averageScore, 0) / entries.length)
-        : averageScore;
+        : averageScore ?? 0;
     const weakAreas = [
       ...new Set(entries.flatMap((item) => item.weakAreas || [])),
     ].slice(0, 10);
@@ -966,6 +986,7 @@ export default function InterviewSession() {
                 <Clock3 size={14} />
                 {formatTime(elapsedSeconds)}
               </span>
+              {rapidRound && <span className={`text-sm font-semibold ${questionSeconds >= 45 ? "text-rose-700" : "text-slate-600"}`}>Question timer: {formatTime(questionSeconds)} / 00:45</span>}
               <button
                 onClick={downloadReport}
                 className="inline-flex items-center gap-2 rounded-full bg-slate-950 px-4 py-2 font-semibold text-white shadow-sm hover:bg-slate-800"
@@ -1016,6 +1037,7 @@ export default function InterviewSession() {
                   <button
                     key={item.id}
                     onClick={() => setMode(item.id)}
+                    disabled={isSubmitting || isRecording}
                     className={`inline-flex items-center gap-2 rounded-xl px-4 py-2 text-sm font-bold ${
                       mode === item.id
                         ? "bg-slate-950 text-white"
@@ -1031,6 +1053,7 @@ export default function InterviewSession() {
               {isCodingCapableRound && (
                 <button
                   onClick={() => setCodingMode((value) => !value)}
+                  disabled={isSubmitting || isRecording || isReviewing}
                   className={`inline-flex items-center gap-2 rounded-xl px-4 py-2 text-sm font-bold ${
                     codingMode
                       ? "bg-slate-950 text-white"
@@ -1050,6 +1073,7 @@ export default function InterviewSession() {
             </label>
             <select
               value={persona}
+              disabled={isSubmitting || isRecording || isReviewing}
               onChange={(event) => setPersona(event.target.value)}
               className="w-full rounded-xl border border-slate-200 bg-slate-50 px-3 py-2.5 text-sm font-bold text-slate-800 outline-none focus:border-slate-950"
             >
@@ -1071,6 +1095,7 @@ export default function InterviewSession() {
             </label>
             <select
               value={companyType}
+              disabled={isSubmitting || isRecording || isReviewing}
               onChange={(event) => setCompanyType(event.target.value)}
               className="w-full rounded-xl border border-slate-200 bg-slate-50 px-3 py-2.5 text-sm font-bold text-slate-800 outline-none focus:border-slate-950"
             >
@@ -1246,15 +1271,15 @@ export default function InterviewSession() {
                   {Object.entries(rubric).map(([label, score]) => (
                     <div key={label}>
                       <div className="mb-1 flex items-center justify-between text-xs font-bold uppercase tracking-[0.12em] text-slate-500">
-                        <span>{label}</span>
+                      <span>{label === "confidence" ? "Delivery estimate" : label}</span>
                         <span className={`rounded-full px-2 py-0.5 ${scoreTone(score)}`}>
-                          {score}
+                          {score ?? "Not graded"}
                         </span>
                       </div>
                       <div className="h-2 overflow-hidden rounded-full bg-slate-200">
                         <div
                           className="h-full rounded-full bg-slate-950"
-                          style={{ width: `${score}%` }}
+                          style={{ width: `${score ?? 0}%` }}
                         />
                       </div>
                     </div>
@@ -1405,7 +1430,7 @@ export default function InterviewSession() {
 
                     <button
                       onClick={showFeedback ? nextQuestion : submitAnswer}
-                      disabled={!answer.trim() || isSubmitting}
+                      disabled={!answer.trim() || isSubmitting || isRecording}
                       className="inline-flex items-center justify-center gap-2 rounded-xl bg-slate-950 px-5 py-3 text-sm font-bold text-white shadow-sm hover:bg-slate-800 disabled:cursor-not-allowed disabled:opacity-50"
                     >
                       {isSubmitting ? (
@@ -1428,6 +1453,7 @@ export default function InterviewSession() {
 
                     <button
                       onClick={nextQuestion}
+                      disabled={isSubmitting}
                       className="inline-flex items-center justify-center rounded-xl px-5 py-3 text-sm font-bold text-slate-700 hover:bg-slate-100"
                     >
                       Skip
@@ -1435,6 +1461,7 @@ export default function InterviewSession() {
 
                     <button
                       onClick={resetAnswer}
+                      disabled={isSubmitting}
                       className="inline-flex items-center justify-center gap-2 rounded-xl px-5 py-3 text-sm font-bold text-slate-700 hover:bg-slate-100"
                     >
                       <RotateCcw size={16} />

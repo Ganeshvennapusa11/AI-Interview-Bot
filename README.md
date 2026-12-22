@@ -352,7 +352,11 @@ is necessary to avoid that hosting cold start entirely.
 
 Render free services also block outbound SMTP ports 25, 465, and 587.
 Account creation does not wait for email delivery; password reset email
-delivery requires a supported email transport on the hosting plan.
+delivery requires a supported email transport on the hosting plan. For Render
+Free, configure `RESEND_API_KEY` and `EMAIL_FROM` with a verified sender address
+in Render's environment settings. See [Resend email API](https://resend.com/docs/api-reference/emails/send-email).
+Without a configured transport, password reset returns an explicit unavailable
+message instead of pretending to send email. Never put email keys in the client.
 
 ---
 

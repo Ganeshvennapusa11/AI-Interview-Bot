@@ -42,6 +42,9 @@ export const uploadResume = async (req, res) => {
 
     const role = req.body.role?.trim() || "General Software Engineer";
     const resumeText = await parseResume(filePath, req.file.originalname);
+    if (!resumeText.trim()) {
+      return res.status(422).json({ error: "This resume contains no readable text. Upload a text-based PDF, DOCX or TXT file." });
+    }
     const insights = await extractResumeInsights(resumeText, role);
 
     const responseInsights = {
@@ -71,7 +74,7 @@ export const uploadResume = async (req, res) => {
     });
   } catch (error) {
     console.error("Resume Upload Error:", error);
-    return res.status(500).json({
+    return res.status(error.isModelError ? 503 : 500).json({
       error: error.message || "Failed to process resume",
     });
   } finally {

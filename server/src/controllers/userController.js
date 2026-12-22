@@ -4,6 +4,7 @@ import { generateToken } from "../utils/generateToken.js";
 import {
   sendAccountCreatedEmail,
   sendPasswordResetEmail,
+  isEmailConfigured,
 } from "../services/emailService.js";
 
 const isValidEmail = (email = "") => /^\S+@\S+\.\S+$/.test(email);
@@ -125,6 +126,10 @@ export const forgotPassword = async (req, res) => {
       return res.status(400).json({ message: "Please enter a valid email address" });
     }
 
+    if (!isEmailConfigured()) {
+      return res.status(503).json({ message: "Password reset email is not configured. Please contact the application administrator." });
+    }
+
     const user = await User.findOne({ email });
 
     if (user) {
@@ -141,21 +146,24 @@ export const forgotPassword = async (req, res) => {
       const frontendUrl =
         process.env.FRONTEND_URL ||
         process.env.CLIENT_URL ||
-        "http://localhost:5173";
+        (process.env.NODE_ENV === "production" ? "https://ai-interview-bot-xlmz.vercel.app" : "http://localhost:5173");
       const resetUrl = `${frontendUrl.replace(/\/$/, "")}/reset-password/${resetToken}`;
 
-      sendPasswordResetEmail({
-        to: user.email,
-        name: user.name,
-        resetUrl,
-      }).catch((error) => {
+      try {
+        await sendPasswordResetEmail({
+          to: user.email,
+          name: user.name,
+          resetUrl,
+        });
+      } catch (error) {
+        // Keep the public response independent of whether the account exists.
         console.error("Password reset email failed:", error.message);
-      });
+      }
     }
 
     return res.json({
       message:
-        "If an account exists for that email, a password reset link has been sent.",
+        "If an account exists and email delivery is available, a reset link will arrive shortly. Check your spam folder too.",
     });
   } catch (error) {
     console.error("Forgot password error:", error);
