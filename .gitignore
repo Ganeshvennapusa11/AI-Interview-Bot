@@ -18,6 +18,8 @@ client/.env
 
 # Local AI-generated review artifacts
 Claude outputs/
+/tmp/
+/output/
 
 # OS/system files
 .DS_Store
