@@ -1,11 +1,12 @@
 import dotenv from "dotenv";
+import { pathToFileURL } from "node:url";
 dotenv.config();
 
 import express from "express";
 import cors from "cors";
 import helmet from "helmet";
 import rateLimit from "express-rate-limit";
-import { connectDB, isDBReady } from "./config.js";
+import { connectDB, isDBReady, validateEnv } from "./config.js";
 import userRoutes from "./routes/userRoutes.js";
 import interviewRoutes from "./routes/interviewRoutes.js";
 import resumeRoutes from "./routes/resumeRoutes.js";
@@ -13,7 +14,7 @@ import { protect } from "./middleware/authMiddleware.js";
 import { errorHandler, notFound } from "./middleware/errorHandler.js";
 import { interviewChat } from "./controllers/interviewController.js";
 
-const app = express();
+export const app = express();
 
 // Required so express-rate-limit reads the real client IP behind Vercel/Render/Nginx.
 app.set("trust proxy", 1);
@@ -26,6 +27,8 @@ const allowedOrigins = [
   "http://localhost:5173",
   "http://127.0.0.1:5173",
   "https://ai-interview-bot.vercel.app",
+  "https://ai-interview-bot-xlmz.vercel.app",
+  ...(process.env.FRONTEND_URL ? [process.env.FRONTEND_URL.replace(/\/$/, "")] : []),
   ...configuredOrigins,
 ];
 
@@ -79,6 +82,29 @@ const aiLimiter = rateLimit({
   },
 });
 
+// Health checks must stay responsive even if the database is unavailable.
+app.get("/health", (req, res) => {
+  res.set("Cache-Control", "no-store").status(200).json({ status: "ok" });
+});
+
+app.get("/ready", (req, res) => {
+  res.set("Cache-Control", "no-store");
+  if (!isDBReady()) {
+    return res.status(503).set("Retry-After", "3").json({ status: "starting" });
+  }
+  return res.status(200).json({ status: "ready" });
+});
+
+app.use("/api", (req, res, next) => {
+  if (!isDBReady()) {
+    return res.status(503).set("Retry-After", "3").json({
+      code: "DATABASE_NOT_READY",
+      message: "The database is not ready yet. Please try again shortly.",
+    });
+  }
+  next();
+});
+
 app.use(globalLimiter);
 
 app.use("/api/user/login", authLimiter);
@@ -91,18 +117,6 @@ app.use("/api/interview", aiLimiter, interviewRoutes);
 app.use("/api/resume", aiLimiter, resumeRoutes);
 app.post("/api/chat", protect, aiLimiter, interviewChat);
 
-app.get("/health", (req, res) => {
-  res.status(200).json({ status: "ok" });
-});
-
-app.get("/ready", (req, res) => {
-  if (!isDBReady()) {
-    return res.status(503).json({ status: "starting" });
-  }
-
-  return res.status(200).json({ status: "ready" });
-});
-
 app.get("/", (req, res) => {
   res.send("AI Interview Bot Backend is running successfully!");
 });
@@ -112,15 +126,25 @@ app.use(errorHandler);
 
 const PORT = process.env.PORT || 5000;
 
-const startServer = async () => {
-  await connectDB();
-
-  app.listen(PORT, () => {
-    console.log(`Server running at http://localhost:${PORT}`);
-  });
+const connectWithRetry = async () => {
+  try {
+    await connectDB();
+  } catch (error) {
+    console.error("Database startup failed:", error.message);
+    setTimeout(connectWithRetry, 10000);
+  }
 };
 
-startServer().catch((error) => {
-  console.error("Startup failed:", error.message);
-  process.exit(1);
+export const startServer = () => app.listen(PORT, "0.0.0.0", () => {
+  console.log(`Server listening on port ${PORT}`);
+  try {
+    validateEnv();
+    void connectWithRetry();
+  } catch (error) {
+    console.error("Configuration error:", error.message);
+  }
 });
+
+if (process.argv[1] && import.meta.url === pathToFileURL(process.argv[1]).href) {
+  startServer();
+}

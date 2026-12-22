@@ -1,6 +1,6 @@
 import mongoose from "mongoose";
 
-const REQUIRED_ENV_VARS = ["MONGO_URI", "JWT_SECRET", "GROQ_API_KEY"];
+const REQUIRED_ENV_VARS = ["MONGO_URI", "JWT_SECRET"];
 
 export const validateEnv = () => {
   const missing = REQUIRED_ENV_VARS.filter((key) => !process.env[key]);
@@ -14,7 +14,13 @@ export const connectDB = async () => {
   validateEnv();
 
   try {
-    await mongoose.connect(process.env.MONGO_URI);
+    await mongoose.connect(process.env.MONGO_URI, {
+      serverSelectionTimeoutMS: 10000,
+      connectTimeoutMS: 10000,
+      socketTimeoutMS: 20000,
+      bufferCommands: false,
+      maxPoolSize: 10,
+    });
     console.log("MongoDB connected successfully");
   } catch (error) {
     throw new Error(

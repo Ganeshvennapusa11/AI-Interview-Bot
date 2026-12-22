@@ -7,7 +7,7 @@
   "scripts": {
     "start": "node src/server.js",
     "dev": "node --watch src/server.js",
-    "test": "node scripts/syntax-check.js",
+    "test": "node scripts/syntax-check.js && node --test scripts/auth.test.js",
     "check:groq": "node scripts/check-groq.js",
     "eval": "node eval/run-eval.js",
     "lint": "node ../client/node_modules/eslint/bin/eslint.js src scripts eval"

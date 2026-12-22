@@ -1,9 +1,12 @@
 import axios from "axios";
 
-const API_BASE = import.meta.env.VITE_API_URL || "http://localhost:5000";
+const API_BASE = (import.meta.env.VITE_API_URL ||
+  (import.meta.env.PROD ? "https://ai-interview-bot-4-pev6.onrender.com" : "http://localhost:5000")
+).replace(/\/+$/, "").replace(/\/api$/, "");
 const AUTH_TIMEOUT_MS = 90000;
+const WAKE_TIMEOUT_MS = 120000;
 
-let backendReady = false;
+let backendReadyAt = 0;
 let backendWakePromise = null;
 
 const api = axios.create({
@@ -26,7 +29,7 @@ api.interceptors.response.use(
   (response) => response,
   (error) => {
     const message =
-      error.code === "ECONNABORTED"
+      error.code === "ECONNABORTED" || error.code === "ETIMEDOUT"
         ? "The server is taking too long to respond. Please try again in a moment."
         : error.response?.data?.message ||
           error.response?.data?.error ||
@@ -42,32 +45,16 @@ api.interceptors.response.use(
 );
 
 export async function loginUser(credentials) {
-  wakeBackend().catch(() => {});
-  const response = await api.post("/user/login", credentials);
-  return response.data;
+  return authRequest("/user/login", credentials);
 }
 
 export async function wakeBackend() {
-  if (backendReady) {
+  if (Date.now() - backendReadyAt < 30000) {
     return { status: "ready" };
   }
 
   if (!backendWakePromise) {
-    backendWakePromise = axios
-      .get(`${API_BASE}/ready`, { timeout: AUTH_TIMEOUT_MS })
-      .catch((error) => {
-        // Older backend deployments predate /ready. Keep login usable while
-        // Render and Vercel roll out a new commit at slightly different times.
-        if (error.response?.status === 404) {
-          return axios.get(API_BASE, { timeout: AUTH_TIMEOUT_MS });
-        }
-
-        throw error;
-      })
-      .then((response) => {
-        backendReady = true;
-        return response.data;
-      })
+    backendWakePromise = waitForReadiness()
       .finally(() => {
         backendWakePromise = null;
       });
@@ -76,22 +63,52 @@ export async function wakeBackend() {
   return backendWakePromise;
 }
 
+async function waitForReadiness() {
+  const deadline = Date.now() + WAKE_TIMEOUT_MS;
+  do {
+    try {
+      const response = await axios.get(`${API_BASE}/ready`, {
+        timeout: Math.min(20000, Math.max(1, deadline - Date.now())),
+      });
+      if (response.data?.status === "ready") {
+        backendReadyAt = Date.now();
+        return response.data;
+      }
+    } catch (error) {
+      if (error.response && ![502, 503, 504].includes(error.response.status)) {
+        throw new Error("The backend is unavailable. Check the API deployment URL.");
+      }
+    }
+    if (Date.now() < deadline) {
+      await new Promise((resolve) => setTimeout(resolve, Math.min(3000, deadline - Date.now())));
+    }
+  } while (Date.now() < deadline);
+  throw new Error("The backend is not ready after two minutes. Please try again shortly.");
+}
+
+async function authRequest(path, payload) {
+  await wakeBackend();
+  try {
+    return (await api.post(path, payload)).data;
+  } catch (error) {
+    // Retry only when the server explicitly rejected the request before processing it.
+    if (error.data?.code !== "DATABASE_NOT_READY") throw error;
+    backendReadyAt = 0;
+    await wakeBackend();
+    return (await api.post(path, payload)).data;
+  }
+}
+
 export async function registerUser(payload) {
-  wakeBackend().catch(() => {});
-  const response = await api.post("/user/register", payload);
-  return response.data;
+  return authRequest("/user/register", payload);
 }
 
 export async function requestPasswordReset(email) {
-  wakeBackend().catch(() => {});
-  const response = await api.post("/user/forgot-password", { email });
-  return response.data;
+  return authRequest("/user/forgot-password", { email });
 }
 
 export async function resetPassword(token, password) {
-  wakeBackend().catch(() => {});
-  const response = await api.post(`/user/reset-password/${token}`, { password });
-  return response.data;
+  return authRequest(`/user/reset-password/${token}`, { password });
 }
 
 export async function fetchProfile() {

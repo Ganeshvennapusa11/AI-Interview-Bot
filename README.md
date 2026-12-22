@@ -326,6 +326,28 @@ Copy `server/.env.example` to `server/.env` and fill it in.
 VITE_API_URL=http://localhost:5000
 ```
 
+### Production deployment and startup checks
+
+For the existing Render web service, use root directory `server`, build command
+`npm ci`, start command `npm start`, and HTTP health check path `/health`.
+Configure `MONGO_URI`, `JWT_SECRET`, `GROQ_API_KEY`, and the deployed
+`FRONTEND_URL` in Render's environment settings. Render supplies `PORT`.
+The Vercel project uses root directory `client` and `VITE_API_URL` set to the
+Render service's HTTPS URL. Redeploy Vercel after changing that variable.
+
+`/health` reports whether the HTTP process is alive; `/ready` reports whether
+the database is connected. If `/health` responds but `/ready` returns 503,
+check Render logs for missing variables or MongoDB connection failures and
+verify Atlas Network Access permits the service's outbound IP addresses.
+The client waits for readiness before sending login or signup requests.
+Render free services can take about a minute to start after inactivity;
+the client allows up to two minutes for readiness. An always-on instance
+is necessary to avoid that hosting cold start entirely.
+
+Render free services also block outbound SMTP ports 25, 465, and 587.
+Account creation does not wait for email delivery; password reset email
+delivery requires a supported email transport on the hosting plan.
+
 ---
 
 ## 📡 API Overview
