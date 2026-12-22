@@ -23,9 +23,12 @@ export const connectDB = async () => {
     });
     console.log("MongoDB connected successfully");
   } catch (error) {
+    const clusterUnavailable = ["ENOTFOUND", "ENODATA"].includes(error.code);
+    const guidance = clusterUnavailable
+      ? "Check that the Atlas cluster exists, is not paused, and MONGO_URI uses its current hostname."
+      : "Check MONGO_URI and that your IP is allowed in Atlas Network Access.";
     throw new Error(
-      `MongoDB connection failed: ${error.message}. ` +
-        "Check MONGO_URI and that your IP is allowed in Atlas Network Access."
+      `MongoDB connection failed: ${error.message}. ${guidance}`
     );
   }
 };

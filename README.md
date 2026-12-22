@@ -339,6 +339,12 @@ Render service's HTTPS URL. Redeploy Vercel after changing that variable.
 the database is connected. If `/health` responds but `/ready` returns 503,
 check Render logs for missing variables or MongoDB connection failures and
 verify Atlas Network Access permits the service's outbound IP addresses.
+If the logs show `querySrv ENOTFOUND` or `ENODATA`, check the Atlas cluster
+status before changing credentials or network rules. Atlas free clusters can
+pause after 30 days without connections. Resume the existing cluster from
+Atlas and wait for its deployment to finish. The backend retries the database
+connection automatically; confirm `/ready` returns HTTP 200 before testing
+login and signup. See [Atlas connection troubleshooting](https://www.mongodb.com/docs/atlas/troubleshoot-connection/).
 The client waits for readiness before sending login or signup requests.
 Render free services can take about a minute to start after inactivity;
 the client allows up to two minutes for readiness. An always-on instance
